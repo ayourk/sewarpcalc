@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Proximity Coordinate Generator</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script>
+    let destgps = [];
+    let requests = [];
+    let reqstr = "";
+    let reqparams = [];
+    let reqvars = [];
+    let gravityDist = 0.0;
+    let closestPlanetGPS = [];
+
+    if (location.search.length > 1) {
+      reqstr = location.search.slice(1);
+      if (reqstr.indexOf("&") > 2) {
+        reqparams = reqstr.split("&");
+      }
+      if (reqparams.length < 1) {
+        reqparams.push(reqstr);
+      }
+      let findex = 0;
+      for (; findex < reqparams.length; findex++) {
+        if (reqparams[findex].indexOf("=") > 1) {
+          reqvars = reqparams[findex].split("=");
+          if (reqvars.length > 1) {
+            requests.push(reqvars[0], 
+              reqparams[findex].substring(reqparams[findex].indexOf("=") + 1));
+          }
+        }
+      }
+    }
+
+    function getRandomGreekLetter() {
+      const greekLetters = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa", "Lambda", "Mu", "Nu", "Xi", "Omicron", "Pi", "Rho", "Sigma", "Tau", "Upsilon", "Phi", "Chi", "Psi", "Omega"];
+      return greekLetters[Math.floor(Math.random() * greekLetters.length)];
+    }
+
+    const safetyMargin = 235; // Minimum buffer outside gravity edge in meters
+
+    function pointOutsideGravity(planet, destgps, distanceSlider) {
+      let dx = destgps[0] - planet[0];
+      let dy = destgps[1] - planet[1];
+      let dz = destgps[2] - planet[2];
+      let d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+      if (d === 0) {  // If given a planetary body's GPS, go random.
+        const angle1 = Math.random() * 2 * Math.PI;
+        const angle2 = Math.random() * Math.PI;
+        dx = Math.sin(angle2) * Math.cos(angle1);
+        dy = Math.sin(angle2) * Math.sin(angle1);
+        dz = Math.cos(angle2);
+        d = 1;
+      }
+
+      let targetRadius;
+      if (d >= planet[3]) {
+        // Outside gravity: just add slider distance
+        targetRadius = d + distanceSlider;
+      } else {
+        // Inside gravity: ensure at least safetyMargin outside the edge
+        const distanceInsideGravity = planet[3] - d;
+        const sliderOverflow = distanceSlider - distanceInsideGravity;
+        targetRadius = planet[3] + Math.max(safetyMargin, sliderOverflow);
+      }
+
+      const scale = targetRadius / d;
+
+      return [
+        planet[0] + dx * scale,
+        planet[1] + dy * scale,
+        planet[2] + dz * scale
+      ];
+    }
+
+    function isInGravity(x, y, z, printDest = false) {
+      const planets = ["Earthlike", "the Moon", "Mars", "Europa", "Triton", "Pertam", "Alien", "Titan"];
+      const pGPS = [
+        [0.5, 0.5, 0.5, 103094],                       // Earthlike
+        [16384.50, 136384.50, -113615.50, 12315],      // Moon
+        [1031072.50, 131072.50, 1631072.50, 101554],   // Mars
+        [916384.50, 16384.50, 1616384.50, 12674],      // Europa
+        [-284463.50, -2434463.50, 365536.50, 73639],   // Triton
+        [-3967231.50, -32231.50, -767231.50, 48420],   // Pertam
+        [131072.50, 131072.50, 5731072.50, 104507],    // Alien
+        [36384.50, 226384.50, 5796384.50, 12315]       // Titan
+      ];
+      let distances = [0, 0, 0, 0, 0, 0, 0, 0];
+      let pDistance = 0;
+      let closestPlanet = "";
+      let closestPlanetDist = -1;
+      closestPlanetGPS = [];
+      let targetStr = "Is the destination near a planet?";
+
+      for (; pDistance < pGPS.length; pDistance++) {
+        // Calculate distance from GPS to each planet
+        distances[pDistance] = Math.sqrt(
+          Math.pow(pGPS[pDistance][0] - x, 2) +
+          Math.pow(pGPS[pDistance][1] - y, 2) +
+          Math.pow(pGPS[pDistance][2] - z, 2));
+      }
+      // Only worry about the closest planet's distance
+      closestPlanetDist = distances.toSorted(function(a,b){return a-b})[0];
+      if (distances.includes(closestPlanetDist)) {
+        closestPlanet = planets[distances.indexOf(closestPlanetDist)];
+        closestPlanetGPS = pGPS[distances.indexOf(closestPlanetDist)];
+        gravityDist = (closestPlanetDist - closestPlanetGPS[3]);
+        targetStr = "Destination is " + 
+          (closestPlanetDist / 1000).toFixed(3).toString() + 
+          " km from " + closestPlanet + 
+          " and " + (gravityDist / 1000).toFixed(3).toString() + 
+          " km from the edge of its Gravity.";
+        if (printDest) {
+          document.getElementById("closestPlanet").innerText = targetStr;
+        }
+      }
+      // Now test to see if we are within the closest Planet's gravity field
+      if (closestPlanetDist < closestPlanetGPS[3] + safetyMargin) { // See line 42
+        return true;
+      }
+      return false;
+    }
+
+
+    // GPS:Unidentified Signal:938891.386367798:124667.567359924:1701329.48213196:#FFEDAA38:
+    // GPS:Unidentified Signal:3133045.25:-1395427.75:-4347224:#FFEDAA38:
+    // GPS:Unidentified Signal:-773841.69:1726414.50:-2881320.75:#FFEDAA38:
+    function generateCoordinates() {
+      const input = document.getElementById('destinationCoordinate').value.trim();
+      const distancekm = parseInt(document.getElementById('distanceSlider').value);
+      const distance = parseInt(document.getElementById('distanceSlider').value) * 1000;
+      const outputFields = document.querySelectorAll('.output');
+
+      if (input.length < 1) {
+        document.getElementById("closestPlanet").innerHTML = '<span style="color:yellow">No destination coordinate entered.</span>';
+        return;
+      }
+
+      // GPS format:  GPS:1-32 char description:xxxxx.xx:yyyyy.yy:zzzzz.zz:#FFrrggbb:
+      const match = input.match(/^GPS:[^:]{1,32}:(-?\d+\.?\d*):(-?\d+\.?\d*):(-?\d+\.?\d*):#[0-9A-Fa-f]{6,8}:$/);
+      if (!match) {
+        document.getElementById("closestPlanet").innerHTML = '<span style="color:red">Invalid destination coordinate format!</span>';
+        return;
+      }
+
+      const sourceX = parseFloat(match[1]);
+      const sourceY = parseFloat(match[2]);
+      const sourceZ = parseFloat(match[3]);
+      let randgps = [0.0, 0.0, 0.0];
+      destgps[0] = parseFloat(match[1]); 
+      destgps[1] = parseFloat(match[2]); 
+      destgps[2] = parseFloat(match[3]);
+
+      isInGravity(destgps[0], destgps[1], destgps[2], true);
+      outputFields.forEach((field, index) => {
+        if (index === 0) {
+          const result = pointOutsideGravity(closestPlanetGPS, destgps, distance);
+
+          if (!result) return;
+                    
+          randgps[0] = result[0];
+          randgps[1] = result[1];
+          randgps[2] = result[2];
+        } else do {
+          const angle1 = Math.random() * 2 * Math.PI;
+          const angle2 = Math.random() * Math.PI;
+          randgps[0] = destgps[0] + (distance * Math.sin(angle2) * Math.cos(angle1));
+          randgps[1] = destgps[1] + (distance * Math.sin(angle2) * Math.sin(angle1));
+          randgps[2] = destgps[2] + (distance * Math.cos(angle2));
+          // Prevent infinite loop due to destination GPS being too far in gravity.
+          if (gravityDist + distance < 0) {
+            randgps[0] = 0;
+            randgps[1] = 0;
+            randgps[2] = 0;
+            break;
+          }
+        } while (isInGravity(randgps[0],randgps[1],randgps[2]));
+
+        const newX = (randgps[0]).toFixed(2);
+        const newY = (randgps[1]).toFixed(2);
+        const newZ = (randgps[2]).toFixed(2);
+        const color = document.getElementById(`color${index}`).value.toUpperCase();
+        const date = new Date().toISOString().split('T')[0];
+        const greekLetter = getRandomGreekLetter();
+
+        if (randgps[0] !== 0 && randgps[1] !== 0 && randgps[2] !== 0) {
+          field.value = `GPS:${date} ${greekLetter} ${distancekm}km:${newX}:${newY}:${newZ}:${color}:`;
+        }
+      });
+    }
+
+    function pasteFromClipboard() {
+      navigator.clipboard.readText().then(text => {
+        document.getElementById('destinationCoordinate').value = text;
+      });
+    }
+
+    function copyToClipboard(id) {
+      const copyText = document.getElementById(id);
+      copyText.select();
+      document.execCommand('copy');
+    }
+
+    function setDarkMode(enabled) {
+      if (enabled) {
+        document.body.classList.add('dark-mode');
+        document.getElementById('helpareatext').classList.add('dark-mode');
+      } else {
+        document.body.classList.remove('dark-mode');
+        document.getElementById('helpareatext').classList.remove('dark-mode');
+      }
+    }
+
+    // Shows the help area
+    function showHelpArea(e) {
+      if (event.button === 0) {
+        e.preventDefault();
+        helpArea.style.display = "block";
+      }
+    }
+
+    // Hides the help area
+    function hideHelpArea(e) {
+      if (event.button === 0) {
+        e.preventDefault();
+        if (e.target.id == "helparea") {
+          helpArea.style.display = "none";
+        }
+      }
+    }
+
+  </script>
+  <style>
+    /* Dark mode toggle - hidden checkbox (NEEDS to be FIRST!) */
+    input.darktog {
+      width: 0;
+/*      height: 0; */
+      visibility: hidden;
+    }
+    /* Dark mode toggle CSS */
+    input:checked + label {
+      background: #242424;
+    }
+
+    input:checked + label:after {
+      left: 49px;
+      transform: translateX(-100%);
+      background: linear-gradient(180deg, #777, #3a3a3a);
+    }
+
+    label {
+      width: 50px;
+      height: 20px;
+      position: relative;
+      display: block;
+      background: #ebebeb;
+      border-radius: 200px;
+      box-shadow: inset 0px 5px 15px rgba(0, 0, 0, 0.4), inset 0px -5px 15px rgba(255, 255, 255, 0.4);
+      cursor: pointer;
+      transition: 0.3s;
+    }
+
+    label:after {
+      content: "";
+      width: 18px;
+      height: 18px;
+      position: absolute;
+      top: 1px;
+      left: 1px;
+      background: linear-gradient(180deg, #ffcc89, #d8860b);
+      border-radius: 180px;
+      box-shadow: 0px 5px 10px rgba(0, 0, 0, 0.2);
+      transition: 0.3s;
+    }
+
+    label:active:after {
+      width: 26px;
+    }
+
+    input:checked + label svg.sun {
+      fill: #7e7e7e;
+    }
+
+    input:checked + label svg.moon {
+      fill: #fff;
+    }
+
+    label svg {
+      position: absolute;
+      width: 12px;
+      top: 4px;
+      z-index: 100;
+    }
+
+    label svg.sun {
+      left: 4px;
+      fill: #fff;
+      transition: 0.3s;
+    }
+
+    label svg.moon {
+      left: 34px;
+      fill: #7e7e7e;
+      transition: 0.3s;
+    }
+    /* End Darkmode toggle CSS */
+
+    /* Help area overlay */
+    #helparea.hide {
+      opacity: 0%;
+    }
+
+    /* Overlay over page to put the help information */
+    #helparea {
+      position: fixed; /* Sit on top of the page content */
+      display: none; /* Hidden by default */
+      width: 100%; /* Covers the whole page */
+      height: 100%;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: rgba(0, 0, 0, 0.5);
+      z-index: 2;
+      cursor: pointer;
+    }
+
+    /* White box to put informational text on */
+    #helpareatext {
+      position: fixed;
+      display: block;
+      width: 70%;
+      height: 88%;
+      top: 6%;
+      left: 30%;
+      right: 30%;
+      bottom: 3%;
+      color: #000000;
+      background-color: #FFFFFF;
+      border: 3px solid #000000;
+      padding-left: 10px;
+      padding-right: 10px;
+      font-size: small;
+      cursor: default;
+    }
+
+    /* White box to put informational text on */
+    #helpareatext.dark-mode {
+      color: #FFFFFF;
+      background-color: #000000;
+      border: 3px solid #FFFFFF;
+    }
+
+    /* Dark mode styles */
+    .dark-mode {
+      background-color: #121212;
+      color: #ffffff;
+    }
+
+    .dark-mode .form-text {
+      background-color: #121212;
+      color: #ffffff;
+    }
+
+    .dark-mode .form-control {
+      background-color: #333;
+      color: #fff;
+      border-color: #555;
+    }
+
+    .dark-mode .btn {
+      background-color: #444;
+      color: #fff;
+      border-color: #666;
+    }
+
+    .form-control::placeholder {
+      font-weight: bold;
+      color: #888;
+    }
+
+    .dark-mode .form-control::placeholder {
+      color: #bbb;
+    }
+  </style>
+</head>
+<body class="container py-4 dark-mode">
+  <!-- Help Box -->
+  <div id="helparea" style="display: none;">
+    <div id="helpareatext">
+      <h4>Purpose:</h4>
+
+      <p>The primary purpose of this Proximity Coordinate Generator is to help calculate a relatively "safe" jump distance away (5km-20km) from a Destination Coordinate such as for an <span style="color:#EDAA38;background-color:#000000;">Unidentified Signal</span> in stock standard Space Engineers 1.</p>
+
+      <p>A secondary purpose of this tool is to calculate whether a Destination Coordinate is within a planetary body's gravity field or how far away the Destination Coordinate is from the nearest planetary body's gravity field. Positive distance values are outside of gravity and Negative distance values are inside gravity. This can be used to see if an NPC Station from a datapad is on the surface of a planetary body or in space.</p>
+
+      <h4>How to Use</h4>
+
+      <p>Copy a GPS coordinate from within the Space Engineers Game and paste it into the Destination Coordinate field.
+      Tips: You can press [Enter] when in the Destination Coordinate field and it is blank to paste from clipboard or click on the "Paste from Clipbard" button.</p>
+
+      <p>(Optional) Set Distance from Destination slider to set the distance you want to be away from the Destination Coordinate (anywhere from 5km to 20km; default 10km). Tip: Right clicking on the slider will reset the distance to the default.</p>
+
+      <p>Click on the Generate button or press [Enter] from a filled in Destination Coordinate field to calculate potential new jump coordinates and distance to nearest planetary body. Destination Coordinates that are too far in a gravity field will have 1 valid jump coordinate calculated to the edge of gravity. If you see a calculated GPS coordinate with x, y, z values all zero, the coordinate is invalid.</p>
+
+      <h4>Customization</h4>
+
+      <p>Colors can be specified as part of the URL as long as it is supported by the web host.<br />
+      Example: <script>document.write(document.location.origin + document.location.pathname);</script>?color0=FFFF00&amp;color1=279AD0&amp;color2=FB36FC&amp;color3=10A4B2&amp;color4=CBBECB&amp;color5=ABFCD6</p>
+
+      <p>The initial value for the Distance from Destination slider can be changed.<br />
+      Example: <script>document.write(document.location.origin + document.location.pathname);</script>?distanceSlider=30</p>
+    </div>
+  </div>
+  <div class="row">
+    <div class="col align-middle">
+      <button id="helpButton" class="btn btn-dark mb-3">Help</button>
+    </div>
+    <div class="col-9 align-middle">
+      <h2 class="text-center">Proximity Coordinate Generator</h2>
+    </div>
+    <!-- Dark mode toggle button courtesy of https://redstapler.co/pure-css-minimal-dark-mode-toggle-button/ -->
+    <div class="col align-middle">
+      <input type="checkbox" id="darkmode-toggle" class="darktog" style="display:none;" checked="checked" />
+      <label for="darkmode-toggle">
+        <svg version="1.1" class="sun" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 496 496" style="enable-background:new 0 0 496 496;" xml:space="preserve">
+          <rect x="152.994" y="58.921" transform="matrix(0.3827 0.9239 -0.9239 0.3827 168.6176 -118.5145)" width="40.001" height="16" />
+          <rect x="46.9" y="164.979" transform="matrix(0.9239 0.3827 -0.3827 0.9239 71.29 -12.4346)" width="40.001" height="16" />
+          <rect x="46.947" y="315.048" transform="matrix(0.9239 -0.3827 0.3827 0.9239 -118.531 50.2116)" width="40.001" height="16" />
+          <rect x="164.966" y="409.112" transform="matrix(-0.9238 -0.3828 0.3828 -0.9238 168.4872 891.7491)" width="16" height="39.999" />
+          <rect x="303.031" y="421.036" transform="matrix(-0.3827 -0.9239 0.9239 -0.3827 50.2758 891.6655)" width="40.001" height="16" />
+          <rect x="409.088" y="315.018" transform="matrix(-0.9239 -0.3827 0.3827 -0.9239 701.898 785.6559)" width="40.001" height="16" />
+          <rect x="409.054" y="165.011" transform="matrix(-0.9239 0.3827 -0.3827 -0.9239 891.6585 168.6574)" width="40.001" height="16" />
+          <rect x="315.001" y="46.895" transform="matrix(0.9238 0.3828 -0.3828 0.9238 50.212 -118.5529)" width="16" height="39.999" />
+          <path d="M248,88c-88.224,0-160,71.776-160,160s71.776,160,160,160s160-71.776,160-160S336.224,88,248,88z M248,392 c-79.4,0-144-64.6-144-144s64.6-144,144-144s144,64.6,144,144S327.4,392,248,392z" />
+          <rect x="240" width="16" height="72" />
+          <rect x="62.097" y="90.096" transform="matrix(0.7071 0.7071 -0.7071 0.7071 98.0963 -40.6334)" width="71.999" height="16" />
+          <rect y="240" width="72" height="16" />
+          <rect x="90.091" y="361.915" transform="matrix(-0.7071 -0.7071 0.7071 -0.7071 -113.9157 748.643)" width="16" height="71.999" />
+          <rect x="240" y="424" width="16" height="52" />
+          <rect x="361.881" y="389.915" transform="matrix(-0.7071 -0.7071 0.7071 -0.7071 397.8562 960.6281)" width="71.999" height="16" />
+          <rect x="424" y="240" width="72" height="16" />
+          <rect x="389.911" y="62.091" transform="matrix(0.7071 0.7071 -0.7071 0.7071 185.9067 -252.6357)" width="16" height="71.999" />
+        </svg>
+        <svg version="1.1" class="moon" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 49.739 49.739" style="enable-background:new 0 0 49.739 49.739;" xml:space="preserve">
+          <path d="M25.068,48.889c-9.173,0-18.017-5.06-22.396-13.804C-3.373,23.008,1.164,8.467,13.003,1.979l2.061-1.129l-0.615,2.268
+            c-1.479,5.459-0.899,11.25,1.633,16.306c2.75,5.493,7.476,9.587,13.305,11.526c5.831,1.939,12.065,1.492,17.559-1.258v0
+            c0.25-0.125,0.492-0.258,0.734-0.391l2.061-1.13l-0.585,2.252c-1.863,6.873-6.577,12.639-12.933,15.822
+            C32.639,48.039,28.825,48.888,25.068,48.889z M12.002,4.936c-9.413,6.428-12.756,18.837-7.54,29.253
+            c5.678,11.34,19.522,15.945,30.864,10.268c5.154-2.582,9.136-7.012,11.181-12.357c-5.632,2.427-11.882,2.702-17.752,0.748
+            c-6.337-2.108-11.473-6.557-14.463-12.528C11.899,15.541,11.11,10.16,12.002,4.936z" />
+        </svg>
+      </label>
+    </div>
+  </div>
+  <div class="mb-3">
+    <span class="form-label">Destination Coordinate:</span>
+    <input type="text" id="destinationCoordinate" class="form-control" placeholder="GPS:Description (1-32):xxxx:yyyy:zzzz:#FFEDAA38:">
+    <button class="btn btn-primary mt-2" onclick="pasteFromClipboard()">Paste from Clipboard</button>
+  </div>
+  <div class="mb-3">
+    <span class="form-label">Distance from Destination:</span>&nbsp;
+    <output class="form-text">10</output> km
+    <input type="range" id="distanceSlider" class="form-range" min="5" max="20" value="10" oninput="this.previousElementSibling.value = this.value">
+  </div>
+  <div>
+    <button class="btn btn-success mb-3" onclick="generateCoordinates()">Generate</button>&nbsp;&nbsp;<span id="closestPlanet" style="vertical-align:super;">Is a planet nearby?</span>
+  </div>
+  <div>
+    <h3 class="text-center">Generated Coordinates:</h3>
+    <div id="gencoord" class="row g-2">
+
+    </div>
+  </div>
+  <script>
+    let coordList = "";
+
+    for (let i = 0; i < 6; i++) {
+      let curcolor = 0;
+      curcolor = Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0');
+      if (requests.length > 1 && requests.includes("color" + i.toString())) {
+        curcolor = requests[requests.indexOf("color" + i.toString()) + 1];
+      }
+      coordList = coordList +
+        `<div class="col-12 col-md-6 d-flex align-items-center gap-2">
+          <input type="color" id="color${i}" class="form-control form-control-color" value="#${curcolor}">
+          <input type="text" class="form-control output" id="output${i}" readonly>
+          <button class="btn btn-secondary" onclick="copyToClipboard('output${i}')">Copy</button>
+        </div>`;
+    }
+    document.getElementById("gencoord").innerHTML = coordList;
+    document.getElementById("destinationCoordinate").focus();
+
+    // Double-click handlers for output fields
+    for (let i = 0; i < 6; i++) {
+      document.getElementById(`output${i}`).addEventListener("dblclick", function(event) {
+        if (event.button === 0) {
+          event.preventDefault();
+          document.getElementById(`output${i}`).select();
+          copyToClipboard(`output${i}`);
+        }
+      });
+    }
+
+
+    // Execute a function when the user presses a key on the keyboard
+    document.getElementById("destinationCoordinate").addEventListener("keypress", function(event) {
+      // If the user presses the "Enter" key on the keyboard
+      if (event.key === "Enter") {
+        // Cancel the default action, if needed
+        event.preventDefault();
+        // Trigger the button element with a click
+        if (document.getElementById("destinationCoordinate").value.length > 0) {
+          generateCoordinates();
+        } else {
+          pasteFromClipboard();
+        }
+      }
+    });
+
+    document.getElementById("destinationCoordinate").addEventListener("dblclick", function(event) {
+      // If the user presses the "Enter" key on the keyboard
+      if (event.button === 0) {
+        // Cancel the default action, if needed
+        event.preventDefault();
+        // Trigger the button element with a click
+        if (document.getElementById("distanceSlider").value.length > 0) {
+          generateCoordinates();
+        } else {
+          pasteFromClipboard();
+        }
+      }
+    });
+
+    // Execute a function when the user presses a key on the keyboard
+    document.getElementById("distanceSlider").addEventListener("keypress", function(event) {
+      // If the user presses the "Enter" key on the keyboard
+      if (event.key === "Enter") {
+        // Cancel the default action, if needed
+        event.preventDefault();
+        // Trigger the button element with a click
+        if (document.getElementById("distanceSlider").value.length > 0) {
+          generateCoordinates();
+        } else {
+          pasteFromClipboard();
+        }
+      }
+    });
+
+    // Execute a function when the user right clicks on the slider
+    document.getElementById("distanceSlider").addEventListener("contextmenu", function(event) {
+      // If the user presses the "Enter" key on the keyboard
+      if (event.button === 2) {
+        // Cancel the default action, if needed
+        event.preventDefault();
+        // Trigger the button element with a click
+        document.getElementById("distanceSlider").value = 10;
+        document.getElementById("distanceSlider").previousElementSibling.value = 10;
+      }
+    });
+
+    // Apply URL parameter for distance slider
+    if (requests.length > 1 && requests.includes("distanceSlider")) {
+      let newdist = requests[requests.indexOf("distanceSlider") + 1];
+      document.getElementById("distanceSlider").value = newdist;
+      document.getElementById("distanceSlider").previousElementSibling.value = newdist;
+    }
+
+    // Help button events
+    const helpArea = document.getElementById("helparea");
+    document.getElementById("helpButton").addEventListener("click", showHelpArea);
+    helpArea.addEventListener("click", hideHelpArea);
+
+    // Dark mode toggle
+    var glyphForeground = 'rgba(0,0,0,1.0)';
+    var glyphBackground = 'rgba(255,255,255,1.0)';
+
+    document.getElementById("darkmode-toggle").addEventListener("change", darkmodeToggle);
+    document.getElementById("darkmode-toggle").dispatchEvent(new Event("change"));  // If checkbox is checked by default, fire event.
+
+    function darkmodeToggle(e) {
+      if (e.target.checked) {
+        glyphForeground = 'rgba(255,255,255,1.0)';
+        glyphBackground = 'rgba(0,0,0,1.0)';
+        setDarkMode(true);
+      } else {
+        glyphForeground = 'rgba(0,0,0,1.0)';
+        glyphBackground = 'rgba(255,255,255,1.0)';
+        setDarkMode(false);
+      }
+      document.body.style.color = glyphForeground;
+      document.body.style.backgroundColor = glyphBackground;
+    }
+
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
+
